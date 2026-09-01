@@ -1,8 +1,8 @@
-// Package authz is the single source of truth for admin permission scopes and
-// the group -> scopes mapping. It is shared by every service that gates admin
-// features (wypas-api today; wypas-auth / wypas-creator can adopt the same
-// RequireScope seam). Scopes are DERIVED from the JWT group_id at check time, so
-// a mapping change takes effect on the next request with no stale 24h token.
+// Package authz contains the legacy account-group policy evaluated by
+// wypas-auth when it publishes a current principal. It is policy
+// implementation, not a cross-service authentication boundary: resource
+// services consume current principals/scopes from Auth and must not derive
+// grants from JWT claims or import RequireScope.
 package authz
 
 import (
@@ -14,21 +14,22 @@ import (
 
 // Scope names. Keep in sync with the web router meta.requiresScope values.
 const (
-	ScopeReportsView      = "reports.view"             // list + dismiss player bug reports
-	ScopeBansManage       = "bans.manage"              // account/player/ip bans
-	ScopeSnifferView      = "sniffer.view"             // character inspect (PII: ip, asn, balances)
-	ScopePointsGrant      = "points.grant"             // add/remove premium points
-	ScopeBlockedNetworks  = "blocked_networks.manage"  // website ASN blocklist
-	ScopeMapBlurManage    = "map.blur.manage"          // public-map blur regions
-	ScopeTutorReview      = "tutor.review"             // accept/decline tutor applications
-	ScopeContentPages     = "content.pages.manage"     // CMS/library pages
-	ScopeContentShop      = "content.shop.manage"      // point-shop offers
-	ScopeContentMetadata  = "content.metadata.manage"  // site metadata KV (backs CMS pages)
-	ScopeCreatorUse       = "creator.use"              // map/item/appearance/effect/missile/generator editors
-	ScopeAccountingView   = "accounting.view"          // read sales/refunds/payouts/exports
-	ScopeAccountingManage = "accounting.manage"        // resync/flag/resolve/export/sync
-	ScopeDBRead           = "db.read"                  // schema/table browse (SELECT)
-	ScopeDBWrite          = "db.write"                 // insert/update/delete + raw query console
+	ScopeReportsView      = "reports.view"            // list + dismiss player bug reports
+	ScopeBansManage       = "bans.manage"             // account/player/ip bans
+	ScopeSnifferView      = "sniffer.view"            // character inspect (PII: ip, asn, balances)
+	ScopePointsGrant      = "points.grant"            // add/remove premium points
+	ScopeBlockedNetworks  = "blocked_networks.manage" // website ASN blocklist
+	ScopeMapBlurManage    = "map.blur.manage"         // public-map blur regions
+	ScopeCamsManage       = "cams.manage"             // recategorise/describe/hide/delete any player recording
+	ScopeTutorReview      = "tutor.review"            // accept/decline tutor applications
+	ScopeContentPages     = "content.pages.manage"    // CMS/library pages
+	ScopeContentShop      = "content.shop.manage"     // point-shop offers
+	ScopeContentMetadata  = "content.metadata.manage" // site metadata KV (backs CMS pages)
+	ScopeCreatorUse       = "creator.use"             // map/item/appearance/effect/missile/generator editors
+	ScopeAccountingView   = "accounting.view"         // read sales/refunds/payouts/exports
+	ScopeAccountingManage = "accounting.manage"       // resync/flag/resolve/export/sync
+	ScopeDBRead           = "db.read"                 // schema/table browse (SELECT)
+	ScopeDBWrite          = "db.write"                // insert/update/delete + raw query console
 )
 
 // scopeMinGroup maps each scope to the LOWEST group_id that holds it. The model
@@ -48,6 +49,7 @@ var scopeMinGroup = map[string]int{
 	ScopeReportsView:     4,
 	ScopeMapBlurManage:   4,
 	ScopeBlockedNetworks: 4,
+	ScopeCamsManage:      4,
 	// PM (5) — content + creator
 	ScopeContentPages:    5,
 	ScopeContentShop:     5,
@@ -67,8 +69,8 @@ func Has(groupID int, scope string) bool {
 }
 
 // ScopesFor returns the sorted scope list an account in groupID holds. Empty for
-// Player/Tutor (no scope sits at group <= 2). Used by GET /api/me/scopes so the
-// SPA can hide nav — the API's per-route RequireScope stays the real gate.
+// Player/Tutor (no scope sits at group <= 2). wypas-auth publishes this result
+// only after resolving current account and session state.
 func ScopesFor(groupID int) []string {
 	out := make([]string, 0, len(scopeMinGroup))
 	for s, min := range scopeMinGroup {
@@ -80,8 +82,9 @@ func ScopesFor(groupID int) []string {
 	return out
 }
 
-// RequireScope is HTTP middleware that 403s unless the request's JWT group holds
-// scope. Mirrors jwt.RequireAdmin; use in place of the blanket admin gate.
+// RequireScope is retained compatibility middleware that 403s unless the
+// request's JWT group holds scope. Production resource services must resolve
+// authorization through wypas-auth instead of adopting this middleware.
 func RequireScope(scope string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
