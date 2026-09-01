@@ -191,3 +191,72 @@ func TestCreateCharacterUnknownVocationFallsBackToRook(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCreateCharacterWithAppearanceWritesDirectLooktype(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	direct, err := NewDirectCharacterAppearance(65320)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id, world_id, level, vocation, max_health").
+		WithArgs("Rook Sample").
+		WillReturnRows(sqlmock.NewRows(sampleCols).AddRow(
+			2, 5, 1, 0, 150, 0, 0, 55, 0, 100, 10, 400,
+			128, 78, 68, 58, 76, 0, 151200000, 100, 100, 100, 100, 100,
+			1067, 523, 5,
+		))
+	mock.ExpectExec("INSERT INTO players").
+		WithArgs(
+			"Direct Hero", 42, 5, 1, 0, 10, 1067, 523, 5,
+			1, 150, 150, int64(0), 0, 55, 55, int64(0), 100, 400,
+			65320, 78, 68, 58, 76, 0, int64(151200000),
+			100, 100, 100, 100, 100,
+		).
+		WillReturnResult(sqlmock.NewResult(101, 1))
+	mock.ExpectExec("INSERT INTO player_items").WithArgs(int64(101), 2).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO player_storage").WithArgs(int64(101), 2).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+
+	id, err := CreateCharacterFromSampleWithAppearance(context.Background(), db, CharacterOpts{
+		AccountID: 42,
+		Name:      "Direct Hero",
+		Sex:       1,
+		Vocation:  0,
+	}, direct)
+	if err != nil {
+		t.Fatalf("CreateCharacterFromSampleWithAppearance: %v", err)
+	}
+	if id != 101 {
+		t.Fatalf("id = %d, want 101", id)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateCharacterWithAppearanceRejectsNonAppearanceIDsBeforeTransaction(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, lookType := range []int{0, -1, 0xffff, 0x10000} {
+		_, err := CreateCharacterFromSampleWithAppearance(context.Background(), db, CharacterOpts{}, DirectCharacterAppearance{LookType: lookType})
+		if err == nil {
+			t.Errorf("looktype %d was accepted", lookType)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

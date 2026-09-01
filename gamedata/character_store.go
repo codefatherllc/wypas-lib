@@ -22,6 +22,23 @@ type CharacterOpts struct {
 	AllowedTowns []int
 }
 
+// DirectCharacterAppearance is a direct outfit appearance selected from a
+// verified modern appearance release. It deliberately carries no legacy
+// looktype translation: callers must resolve the value from the release's
+// authenticated outfit registry before character creation.
+type DirectCharacterAppearance struct {
+	LookType int
+}
+
+// NewDirectCharacterAppearance validates one direct outfit appearance ID.
+// 65535 is reserved by the game protocol and zero means no outfit.
+func NewDirectCharacterAppearance(lookType int) (DirectCharacterAppearance, error) {
+	if lookType <= 0 || lookType >= 0xffff {
+		return DirectCharacterAppearance{}, fmt.Errorf("direct character outfit appearance %d is outside 1..65534", lookType)
+	}
+	return DirectCharacterAppearance{LookType: lookType}, nil
+}
+
 // characterSamples maps vocation ID to the sample character name in the DB.
 var characterSamples = map[int]string{
 	0: "Rook Sample",
@@ -39,13 +56,28 @@ type dbtx interface {
 // CreateCharacterFromSample creates a character by copying the vocation's
 // sample player inside its own transaction. See CreateCharacterFromSampleTx.
 func CreateCharacterFromSample(ctx context.Context, db *sql.DB, opts CharacterOpts) (int64, error) {
+	return createCharacterFromSampleInTransaction(ctx, db, opts, nil)
+}
+
+// CreateCharacterFromSampleWithAppearance creates a character using an outfit
+// identity already selected from a verified direct-appearance release. The
+// direct identity is written in the same transaction as the player and its
+// sample-derived state.
+func CreateCharacterFromSampleWithAppearance(ctx context.Context, db *sql.DB, opts CharacterOpts, appearance DirectCharacterAppearance) (int64, error) {
+	if _, err := NewDirectCharacterAppearance(appearance.LookType); err != nil {
+		return 0, err
+	}
+	return createCharacterFromSampleInTransaction(ctx, db, opts, &appearance)
+}
+
+func createCharacterFromSampleInTransaction(ctx context.Context, db *sql.DB, opts CharacterOpts, appearance *DirectCharacterAppearance) (int64, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 
-	id, err := CreateCharacterFromSampleTx(ctx, tx, opts)
+	id, err := createCharacterFromSample(ctx, tx, opts, appearance)
 	if err != nil {
 		return 0, err
 	}
@@ -59,10 +91,19 @@ func CreateCharacterFromSample(ctx context.Context, db *sql.DB, opts CharacterOp
 // current values — samples are live rows and may be saved mid-regeneration.
 // Skills are auto-created by the oncreate_players DB trigger.
 func CreateCharacterFromSampleTx(ctx context.Context, tx *sql.Tx, opts CharacterOpts) (int64, error) {
-	return createCharacterFromSample(ctx, tx, opts)
+	return createCharacterFromSample(ctx, tx, opts, nil)
 }
 
-func createCharacterFromSample(ctx context.Context, q dbtx, opts CharacterOpts) (int64, error) {
+// CreateCharacterFromSampleWithAppearanceTx is the caller-owned transaction
+// counterpart of CreateCharacterFromSampleWithAppearance.
+func CreateCharacterFromSampleWithAppearanceTx(ctx context.Context, tx *sql.Tx, opts CharacterOpts, appearance DirectCharacterAppearance) (int64, error) {
+	if _, err := NewDirectCharacterAppearance(appearance.LookType); err != nil {
+		return 0, err
+	}
+	return createCharacterFromSample(ctx, tx, opts, &appearance)
+}
+
+func createCharacterFromSample(ctx context.Context, q dbtx, opts CharacterOpts, appearance *DirectCharacterAppearance) (int64, error) {
 	sampleName, ok := characterSamples[opts.Vocation]
 	if !ok {
 		sampleName = characterSamples[0]
@@ -100,9 +141,13 @@ func createCharacterFromSample(ctx context.Context, q dbtx, opts CharacterOpts) 
 	}
 
 	// ── 2. Resolve overrides ─────────────────────────────────────────
-	// Looktype from sex (htdocs behaviour: female=136, male keeps sample value).
+	// The existing entry points intentionally retain the classic htdocs policy.
+	// Modern consumers use the WithAppearance variants and supply a direct ID
+	// resolved from their verified release catalog.
 	looktype := sLookType
-	if opts.Sex == 0 {
+	if appearance != nil {
+		looktype = appearance.LookType
+	} else if opts.Sex == 0 {
 		looktype = 136
 	}
 
