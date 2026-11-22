@@ -1,5 +1,11 @@
 # wypas-lib
 
+## Status (2026-11-23)
+
+Branch `next` is the shared Go module of the new line. It has no image and no `stg-deploy` target. Images that need it are built from a sibling checkout of this branch.
+
+Working line: `next`. Production is unchanged and does not build from this branch. Do not tag from `next`. programme documents: staging-uat/ in the workspace.
+
 Shared Go module for the Wypas project. Provides common packages used by `wypas-api`, `wypas-creator`, and other Go services.
 
 ## Module
