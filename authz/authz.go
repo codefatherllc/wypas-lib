@@ -1,8 +1,8 @@
-// Package authz is the single source of truth for admin permission scopes and
-// the group -> scopes mapping. It is shared by every service that gates admin
-// features (wypas-api today; wypas-auth / wypas-creator can adopt the same
-// RequireScope seam). Scopes are DERIVED from the JWT group_id at check time, so
-// a mapping change takes effect on the next request with no stale 24h token.
+// Package authz contains the legacy account-group policy evaluated by
+// wypas-auth when it publishes a current principal. It is policy
+// implementation, not a cross-service authentication boundary: resource
+// services consume current principals/scopes from Auth and must not derive
+// grants from JWT claims or import RequireScope.
 package authz
 
 import (
@@ -69,8 +69,8 @@ func Has(groupID int, scope string) bool {
 }
 
 // ScopesFor returns the sorted scope list an account in groupID holds. Empty for
-// Player/Tutor (no scope sits at group <= 2). Used by GET /api/me/scopes so the
-// SPA can hide nav — the API's per-route RequireScope stays the real gate.
+// Player/Tutor (no scope sits at group <= 2). wypas-auth publishes this result
+// only after resolving current account and session state.
 func ScopesFor(groupID int) []string {
 	out := make([]string, 0, len(scopeMinGroup))
 	for s, min := range scopeMinGroup {
@@ -82,8 +82,9 @@ func ScopesFor(groupID int) []string {
 	return out
 }
 
-// RequireScope is HTTP middleware that 403s unless the request's JWT group holds
-// scope. Mirrors jwt.RequireAdmin; use in place of the blanket admin gate.
+// RequireScope is retained compatibility middleware that 403s unless the
+// request's JWT group holds scope. Production resource services must resolve
+// authorization through wypas-auth instead of adopting this middleware.
 func RequireScope(scope string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
